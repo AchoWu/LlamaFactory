@@ -10,27 +10,35 @@ import argparse
 import io
 import json
 import os
+import shutil
 import ssl
 import sys
 import threading
 import time
 import urllib.request
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from PIL import Image
 
 MAX_EDGE = 768
 JPEG_QUALITY = 90
+JPEG_QUALITY_TEXT = 95  # 纯文本图（watermark=3 那 552 条）全是文字截图，q90 的振铃伪影会糊掉细文字
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 
-Image.MAX_IMAGE_PIXELS = None  # 数据里有 2400 万像素的图，关掉 decompression bomb 警告
+# 数据里有 2400 万像素的图，关掉 decompression bomb 上限。只处理自己数据集里的已知 URL，
+# 且下载后立刻缩放到 768px，峰值内存可控。
+Image.MAX_IMAGE_PIXELS = None
 
+# 部分国内图床（公众号、淘宝 CDN）证书链不全，开启校验会直接下载失败。
+# 这里拉的都是公开图片、不传任何凭据，故关闭校验；如果你的网络环境能正常校验，
+# 建议把下面两行删掉改回默认。
 _ctx = ssl.create_default_context()
 _ctx.check_hostname = False
 _ctx.verify_mode = ssl.CERT_NONE
 
 _lock = threading.Lock()
-_stat = {"ok": 0, "skip": 0, "fail": 0}
+_stat = {"ok": 0, "skip": 0, "fail": 0, "dedup": 0}
 
 
 def fetch(url: str, timeout: int, retries: int) -> bytes:
@@ -46,13 +54,21 @@ def fetch(url: str, timeout: int, retries: int) -> bytes:
     raise last
 
 
-def process(row: dict, out_dir: str, timeout: int, retries: int) -> tuple[str, str]:
-    """返回 (状态, 信息)。状态为 ok / skip / fail。"""
-    img_id = row["img_id"]
-    dst = os.path.join(out_dir, f"{img_id}.jpg")
-    if os.path.exists(dst) and os.path.getsize(dst) > 0:
-        return "skip", dst
+def process(group: list[dict], out_dir: str, timeout: int, retries: int) -> tuple[str, str]:
+    """下载一个 url，落盘到该组所有 img_id。返回 (状态, 信息)，状态为 ok / skip / fail。
 
+    10262 条标注只有 9802 个唯一 url。按 url 分组后每组只下载一次，其余 img_id 直接
+    复制本地文件——靠并发线程撞缓存是不行的，同 url 的任务会同时开跑谁也没写进缓存。
+    """
+    row = group[0]
+    # 同一 url 下 img_id 也可能重复（标注表里有完全重复的行），去重避免自我复制
+    targets = list(dict.fromkeys(os.path.join(out_dir, f"{r['img_id']}.jpg") for r in group))
+    if all(os.path.exists(t) and os.path.getsize(t) > 0 for t in targets):
+        with _lock:
+            _stat["skip"] += len(targets)
+        return "skip", targets[0]
+
+    dst = targets[0]
     raw = fetch(row["url"], timeout, retries)
     img = Image.open(io.BytesIO(raw))
     img.load()
@@ -70,9 +86,15 @@ def process(row: dict, out_dir: str, timeout: int, retries: int) -> tuple[str, s
     if max(img.size) > MAX_EDGE:
         img.thumbnail((MAX_EDGE, MAX_EDGE), Image.LANCZOS)
 
+    quality = JPEG_QUALITY_TEXT if any(r.get("is_text") for r in group) else JPEG_QUALITY
     tmp = dst + ".tmp"
-    img.save(tmp, "JPEG", quality=JPEG_QUALITY, optimize=True)
+    img.save(tmp, "JPEG", quality=quality, optimize=True)
     os.replace(tmp, dst)
+    for extra in targets[1:]:  # 同一张图的其余 img_id
+        shutil.copyfile(dst, extra)
+    with _lock:
+        _stat["ok"] += 1
+        _stat["dedup"] += len(targets) - 1
     return "ok", dst
 
 
@@ -84,7 +106,7 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=32)
     ap.add_argument("--timeout", type=int, default=20)
     ap.add_argument("--retries", type=int, default=3)
-    ap.add_argument("--limit", type=int, default=0, help="只处理前 N 条，0 表示全量")
+    ap.add_argument("--limit", type=int, default=0, help="只处理前 N 条标注，0 表示全量")
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -93,30 +115,40 @@ def main() -> int:
     if args.limit:
         rows = rows[: args.limit]
 
-    print(f"待处理 {len(rows)} 条 -> {args.out_dir}  (最长边 {MAX_EDGE}px, {args.workers} 并发)")
+    groups = defaultdict(list)
+    for r in rows:
+        groups[r["url"]].append(r)
+    tasks = list(groups.values())
+
+    print(
+        f"待处理 {len(rows)} 条标注 / {len(tasks)} 个唯一 url -> {args.out_dir}  "
+        f"(最长边 {MAX_EDGE}px, {args.workers} 并发)"
+    )
     t0 = time.time()
     failures = []
 
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        futures = {pool.submit(process, r, args.out_dir, args.timeout, args.retries): r for r in rows}
+        futures = {pool.submit(process, g, args.out_dir, args.timeout, args.retries): g for g in tasks}
         for i, fut in enumerate(as_completed(futures), 1):
-            row = futures[fut]
+            group = futures[fut]
             try:
-                status, _ = fut.result()
-                with _lock:
-                    _stat[status] += 1
+                fut.result()
             except Exception as e:  # noqa: BLE001
                 with _lock:
-                    _stat["fail"] += 1
-                failures.append({"img_id": row["img_id"], "url": row["url"], "error": f"{type(e).__name__}: {e}"})
+                    _stat["fail"] += len(group)
+                for r in group:
+                    failures.append(
+                        {"img_id": r["img_id"], "url": r["url"], "error": f"{type(e).__name__}: {e}"}
+                    )
 
-            if i % 200 == 0 or i == len(rows):
+            if i % 200 == 0 or i == len(tasks):
                 el = time.time() - t0
                 rate = i / el if el else 0
-                eta = (len(rows) - i) / rate if rate else 0
+                eta = (len(tasks) - i) / rate if rate else 0
                 print(
-                    f"  [{i}/{len(rows)}] ok={_stat['ok']} skip={_stat['skip']} fail={_stat['fail']} "
-                    f"{rate:.1f}/s ETA {eta/60:.1f}min",
+                    f"  [{i}/{len(tasks)} url] ok={_stat['ok']} skip={_stat['skip']} "
+                    f"复用={_stat['dedup']} fail={_stat['fail']} "
+                    f"{rate:.1f}/s ETA {eta / 60:.1f}min",
                     flush=True,
                 )
 

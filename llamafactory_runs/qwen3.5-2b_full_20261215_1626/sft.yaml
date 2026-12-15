@@ -11,7 +11,9 @@ finetuning_type: full
 freeze_vision_tower: true
 freeze_multi_modal_projector: true
 freeze_language_model: false
-deepspeed: examples/deepspeed/ds_z3_config.json
+# 2B 全参在 96GB 单卡就放得下（bf16 权重 4G + 梯度 4G + Adam 16G），
+# ZeRO-3 的参数分片通信只会拖慢；放大到 7B+ 时再换 ds_z3_config.json
+deepspeed: examples/deepspeed/ds_z2_config.json
 
 ### dataset
 dataset: image_quality_train
@@ -24,7 +26,8 @@ dataloader_num_workers: 4
 ### output
 output_dir: saves/qwen3.5-2b/full/sft_20261215_1626
 logging_steps: 5
-save_steps: 200
+save_steps: 50
+save_total_limit: 4
 plot_loss: true
 overwrite_output_dir: true
 save_only_model: false
@@ -42,6 +45,10 @@ ddp_timeout: 180000000
 resume_from_checkpoint: null
 
 ### eval
+# 全程约 414 步，每 50 步评一次 -> 8 个点，足够看出 eval_loss 是否回升
 per_device_eval_batch_size: 4
 eval_strategy: steps
-eval_steps: 200
+eval_steps: 50
+load_best_model_at_end: true
+metric_for_best_model: eval_loss
+greater_is_better: false
