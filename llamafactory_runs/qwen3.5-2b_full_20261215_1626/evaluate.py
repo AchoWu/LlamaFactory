@@ -182,11 +182,18 @@ print(f"{'准确率(解析成功样本)':<21}{acc_ok['watermark_detection']:>11.
 print(f"{'准确率(全样本)':<23}{acc_all['watermark_detection']:>11.1f}%{acc_all['ad_detection']:>11.1f}%   <- 解析失败算错")
 
 # watermark: 3 分是"纯文本"独立类别，从有序刻度里拆出来
-ord_pairs = {
-    "watermark_detection": [(g, p) for g, p in results["watermark_detection"] if g != 3 and p != 3],
-    "ad_detection": results["ad_detection"],
-}
-print(f"{'QWK(0/1/2 有序刻度)':<22}{qwk(ord_pairs['watermark_detection'], [0, 1, 2]):>11.3f}{qwk(ord_pairs['ad_detection'], [0, 1, 2]):>12.3f}")
+wm_pairs = results["watermark_detection"]
+wm_ord = [(g, p) for g, p in wm_pairs if g != 3 and p != 3]
+n_gold3 = sum(1 for g, p in wm_pairs if g == 3)  # 本身是纯文本图，合理排除
+n_pred3 = sum(1 for g, p in wm_pairs if g != 3 and p == 3)  # 正常图被误判成纯文本
+n_excluded = len(wm_pairs) - len(wm_ord)
+print(f"{'QWK(0/1/2 有序刻度)':<22}{qwk(wm_ord, [0, 1, 2]):>11.3f}{qwk(results['ad_detection'], [0, 1, 2]):>12.3f}")
+print(
+    f"  watermark 的 QWK 排除了 {n_excluded} 条含 3 的样本，分母 {len(wm_ord)} 条："
+    f"其中 {n_gold3} 条本身是纯文本图（合理排除），{n_pred3} 条是被误判成纯文本的正常图"
+)
+if n_pred3:
+    print(f"  注意：那 {n_pred3} 条误判不进入 QWK，会把该指标抬高；对照上面的准确率看。")
 print(f"{'macro-F1(全类别)':<23}{macro_f1(results['watermark_detection'], sorted(VALID['watermark_detection'])):>11.3f}{macro_f1(results['ad_detection'], [0, 1, 2]):>12.3f}")
 
 wm = results["watermark_detection"]

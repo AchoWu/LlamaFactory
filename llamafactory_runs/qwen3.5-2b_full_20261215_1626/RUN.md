@@ -84,7 +84,7 @@ FORCE_TORCHRUN=1 llamafactory-cli train $RUN_DIR/sft.yaml \
   --resume_from_checkpoint $(ls -d saves/qwen3.5-2b/full/sft_20261215_1626/checkpoint-* | sort -V | tail -1)
 ```
 
-> `overwrite_output_dir: true` 只影响是否允许向非空目录写，不影响断点续跑；但**别在已训完的目录上直接重开新训练**，会覆盖。
+> `overwrite_output_dir: false` 的效果是：**中断后直接重跑同一条命令会报错退出**，而不是从头覆盖已有 checkpoint。这是有意的——强制你显式选择"续跑"还是"换目录重来"。想重训就从上一个日期目录换个新名字，别删旧结果。
 
 ### 前 5 分钟要盯着
 
@@ -157,7 +157,7 @@ cp $RUN_DIR/INFERENCE.md models/Qwen3.5-2B-image-quality/
 | `eval_steps` | `50` | 全程 414 步 → 8 个点，足够看出 eval_loss 是否回升。原设 200 只有 2 个点，画不出曲线。 |
 | `load_best_model_at_end` | `true` | 否则导出的是最后一个 checkpoint 而非最优的。 |
 | `do_sample` | `false`（推理配置） | LlamaFactory 默认 `True, temperature=0.95`，打分任务必须贪心解码，否则结果不可复现。 |
-| `cutoff_len` | `2048` | prompt ~1050 tokens + image ~750 tokens，余量充足。 |
+| `cutoff_len` | `2560` | prompt ~1050 tokens + image ~750 tokens ≈ 1840，2048 只剩 200 余量。超长样本是**整条丢弃**（`supervised.py:172`，只打一行 warning）而非截断，且每条样本 prompt 相同、丢就是成批丢。2560 给足余量，2B 模型在 96GB 卡上几乎无成本。 |
 
 ## 已知的取舍
 

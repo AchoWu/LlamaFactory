@@ -19,7 +19,7 @@ deepspeed: examples/deepspeed/ds_z2_config.json
 dataset: image_quality_train
 eval_dataset: image_quality_val
 template: qwen3_5_nothink
-cutoff_len: 2048
+cutoff_len: 2560
 preprocessing_num_workers: 16
 dataloader_num_workers: 4
 
@@ -29,7 +29,9 @@ logging_steps: 5
 save_steps: 50
 save_total_limit: 4
 plot_loss: true
-overwrite_output_dir: true
+# 设为 false：中断后重跑同一条命令会报错而不是从头覆盖已有 checkpoint，
+# 强制你显式决定「续跑」还是「换目录重来」。续跑见 RUN.md 第 3 节。
+overwrite_output_dir: false
 save_only_model: false
 report_to: none  # choices: [none, wandb, tensorboard, swanlab, mlflow]
 
