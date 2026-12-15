@@ -17,7 +17,7 @@ python image_quality/prepare_images.py --workers 32
 
 - 按 **url 去重**下载：10262 条标注只有 9802 个唯一 url，每组只下一次、其余 img_id 复制本地文件。
 - 图片落到 `data/image_quality_images/`，最长边压到 768px，小图保持原尺寸。
-- **纯文本图（is_text）存 JPEG q95**，其余 q90 —— 文字截图用 q90 会有振铃伪影，而 watermark=3 那一类全是文字截图。
+- **所有图片统一存 JPEG q95**（可用 `--quality` 调整）。不要按 `is_text` 分类编码——那会让"纯文本图"和 JPEG 压缩痕迹在训练数据里强相关，模型可以靠 DCT 伪影猜标签而不是真的看图，而线上图片质量不可控，这个捷径立刻失效。q95 兼顾文字截图的细笔画与体积，约 1.0GB。
 - **可断点续跑**：已下载的自动跳过，失败清单写入 `image_quality/download_failed.jsonl`，重跑即重试。
 - 预计 ~0.77GB。本机 32 并发实测约 2.2 张/秒（家宽）；服务器带宽好应更快，若明显慢就调高 `--workers`。
 

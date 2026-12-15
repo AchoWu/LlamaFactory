@@ -22,8 +22,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from PIL import Image
 
 MAX_EDGE = 768
-JPEG_QUALITY = 90
-JPEG_QUALITY_TEXT = 95  # 纯文本图（watermark=3 那 552 条）全是文字截图，q90 的振铃伪影会糊掉细文字
+# 统一质量。不要按 is_text 分开编码：那会让"纯文本图"和 JPEG 压缩痕迹在训练数据里
+# 强相关，模型可以靠 DCT 伪影猜出 is_text，而不是真的看图——线上图片质量不可控，这个
+# 捷径立刻失效。q95 兼顾文字截图的细笔画（q90 会有振铃伪影）与文件体积。
+JPEG_QUALITY = 95
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 
 # 数据里有 2400 万像素的图，关掉 decompression bomb 上限。只处理自己数据集里的已知 URL，
@@ -54,7 +56,7 @@ def fetch(url: str, timeout: int, retries: int) -> bytes:
     raise last
 
 
-def process(group: list[dict], out_dir: str, timeout: int, retries: int) -> tuple[str, str]:
+def process(group: list[dict], out_dir: str, timeout: int, retries: int, quality: int) -> tuple[str, str]:
     """下载一个 url，落盘到该组所有 img_id。返回 (状态, 信息)，状态为 ok / skip / fail。
 
     10262 条标注只有 9802 个唯一 url。按 url 分组后每组只下载一次，其余 img_id 直接
@@ -86,7 +88,6 @@ def process(group: list[dict], out_dir: str, timeout: int, retries: int) -> tupl
     if max(img.size) > MAX_EDGE:
         img.thumbnail((MAX_EDGE, MAX_EDGE), Image.LANCZOS)
 
-    quality = JPEG_QUALITY_TEXT if any(r.get("is_text") for r in group) else JPEG_QUALITY
     tmp = dst + ".tmp"
     img.save(tmp, "JPEG", quality=quality, optimize=True)
     os.replace(tmp, dst)
@@ -107,6 +108,12 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=20)
     ap.add_argument("--retries", type=int, default=3)
     ap.add_argument("--limit", type=int, default=0, help="只处理前 N 条标注，0 表示全量")
+    ap.add_argument(
+        "--quality",
+        type=int,
+        default=JPEG_QUALITY,
+        help="JPEG 质量，所有图片统一使用。不要按 is_text 区分，否则压缩痕迹会和标签相关",
+    )
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -122,13 +129,15 @@ def main() -> int:
 
     print(
         f"待处理 {len(rows)} 条标注 / {len(tasks)} 个唯一 url -> {args.out_dir}  "
-        f"(最长边 {MAX_EDGE}px, {args.workers} 并发)"
+        f"(最长边 {MAX_EDGE}px, q{args.quality}, {args.workers} 并发)"
     )
     t0 = time.time()
     failures = []
 
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        futures = {pool.submit(process, g, args.out_dir, args.timeout, args.retries): g for g in tasks}
+        futures = {
+            pool.submit(process, g, args.out_dir, args.timeout, args.retries, args.quality): g for g in tasks
+        }
         for i, fut in enumerate(as_completed(futures), 1):
             group = futures[fut]
             try:
