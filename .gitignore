@@ -181,3 +181,13 @@ wandb/
 swanlog/
 generated_predictions.jsonl
 predictions_score.json
+
+# image quality scoring: raw labels contain annotator names and scraped URLs
+image_quality/human_labels_all.jsonl
+image_quality/download_failed.jsonl
+data/image_quality_images/
+data/image_quality_train.json
+data/image_quality_val.json
+llamafactory_runs/*/train.log
+llamafactory_runs/*/export.log
+llamafactory_runs/*/eval_results.jsonl
