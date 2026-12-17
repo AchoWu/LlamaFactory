@@ -1,0 +1,56 @@
+### model
+model_name_or_path: Qwen/Qwen3.5-0.8B
+image_max_pixels: 589824
+video_max_pixels: 16384
+trust_remote_code: true
+
+### method
+stage: sft
+do_train: true
+finetuning_type: full
+freeze_vision_tower: true
+freeze_multi_modal_projector: true
+freeze_language_model: false
+# 0.8B 全参在 96GB 单卡绰绰有余（bf16 权重 ~1.6G + 梯度 1.6G + Adam 6.4G），
+# ZeRO-3 的参数分片通信只会拖慢；放大到 7B+ 时再换 ds_z3_config.json
+deepspeed: examples/deepspeed/ds_z2_config.json
+
+### dataset
+dataset: image_quality_train
+eval_dataset: image_quality_val
+template: qwen3_5_nothink
+cutoff_len: 2560
+preprocessing_num_workers: 16
+dataloader_num_workers: 4
+
+### output
+output_dir: saves/qwen3.5-0.8b/full/sft_20261217_1146
+logging_steps: 5
+save_steps: 50
+save_total_limit: 4
+plot_loss: true
+# 设为 false：中断后重跑同一条命令会报错而不是从头覆盖已有 checkpoint，
+# 强制你显式决定「续跑」还是「换目录重来」。续跑见 RUN.md 第 3 节。
+overwrite_output_dir: false
+save_only_model: false
+report_to: none  # choices: [none, wandb, tensorboard, swanlab, mlflow]
+
+### train
+per_device_train_batch_size: 4
+gradient_accumulation_steps: 2
+learning_rate: 1.0e-5
+num_train_epochs: 3.0
+lr_scheduler_type: cosine
+warmup_ratio: 0.1
+bf16: true
+ddp_timeout: 180000000
+resume_from_checkpoint: null
+
+### eval
+# 全程约 414 步，每 50 步评一次 -> 8 个点，足够看出 eval_loss 是否回升
+per_device_eval_batch_size: 4
+eval_strategy: steps
+eval_steps: 50
+load_best_model_at_end: true
+metric_for_best_model: eval_loss
+greater_is_better: false

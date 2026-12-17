@@ -191,3 +191,7 @@ data/image_quality_val.json
 llamafactory_runs/*/train.log
 llamafactory_runs/*/export.log
 llamafactory_runs/*/eval_results.jsonl
+image_quality/raw_rows_matched.jsonl
+llamafactory_runs/*/three_way_results.jsonl
+llamafactory_runs/*/three_way_results.xlsx
+nohup.out

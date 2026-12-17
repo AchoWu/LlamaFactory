@@ -1,0 +1,10 @@
+model_name_or_path: saves/qwen3.5-0.8b/full/sft_20261217_1146
+template: qwen3_5_nothink
+image_max_pixels: 589824
+infer_backend: huggingface
+trust_remote_code: true
+
+# 打分任务必须确定性解码，否则同一张图两次跑可能给出不同分数，
+# 手动测试的结果也会和 evaluate.py 的报告对不上
+do_sample: false
+max_new_tokens: 32
